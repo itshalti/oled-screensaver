@@ -1,27 +1,27 @@
 # ss-for-oled
 
-## Ветки и публикация
+## Branches and publishing
 
-- Все изменения, включая документацию, исправления и подготовку релизов, коммить и отправляй в `dev`.
-- Перед правками проверь `git status -sb` и `git fetch origin`. Работай в `dev`, даже если после клонирования открыта `main`. Сохраняй чужие правки и делай резервную копию перед изменениями.
-- Перед отправкой проверь тесты и состав коммита. Убедись, что текущая ветка — `dev`, затем выполни `git push origin dev`.
-- `main` — стабильная ветка. Обновляй её только с явного разрешения владельца на конкретный перенос из `dev`. Это касается прямого пуша, слияния через GitHub и любых других способов обновления. Просьба «запушить» или «установить» сама по себе такого разрешения не даёт.
-- После разрешённого переноса проверь результат на GitHub и вернись в `dev`.
+- Commit and push all changes to `dev`, including documentation, bug fixes and release preparation.
+- Before editing, run `git status -sb` and `git fetch origin`. Work on `dev` even if cloning the repository checks out `main`. Preserve other people's changes and make a backup before editing.
+- Before pushing, run the tests and review the commit contents. Confirm that the current branch is `dev`, then run `git push origin dev`.
+- `main` is the stable branch. Update it only when the owner explicitly approves the specific changes to bring over from `dev`. This applies to direct pushes, GitHub merges and all other ways of updating the branch. A request to “push” or “install” alone does not grant that approval.
+- After an approved update, verify the result on GitHub and switch back to `dev`.
 
-## Структура проекта
+## Project structure
 
-- `Cargo.toml`, `Cargo.lock` — пакет Rust `oled-screensaver`, зависимости и исполняемый файл `ss-for-oled`.
-- `src/main.rs` — команды, окно Wayland, ввод, ожидание бездействия и пользовательская служба systemd.
-- `src/config.rs` — шаблон, загрузка и проверка `~/.config/ss-for-oled/config.toml`.
-- `src/media.rs` — проверка воспроизведения через MPRIS.
-- `src/render.rs` — рендерер wgpu, список режимов `MODES`, их смена и переходы.
-- `shaders/screensaver.wgsl` — шейдеры всех режимов, включая проекцию и тени Macintosh.
-- `src/text.rs` — отрисовка времени и даты для Clock.
-- `src/pipes.rs` — построение трёхмерных труб для Pipes.
-- `src/macintosh.rs` — пиксельный рабочий стол, шрифт, часы и траектории камеры.
-- `src/macintosh/scenes.rs` — дополнительные окна, инструменты и значки Macintosh.
-- `README.md` — установка, запуск и настройки. Примеры TOML проверяются тестами.
+- `Cargo.toml` and `Cargo.lock` define the `oled-screensaver` Rust package and its `ss-for-oled` binary, and pin dependency versions.
+- `src/main.rs` handles commands, the Wayland window, input, idle detection and the systemd user service.
+- `src/config.rs` provides the configuration template and loads and validates `~/.config/ss-for-oled/config.toml`.
+- `src/media.rs` checks media playback through MPRIS.
+- `src/render.rs` contains the wgpu renderer, the `MODES` list, mode switching and transitions.
+- `shaders/screensaver.wgsl` contains the shaders for all modes, including projection and shadows for Macintosh.
+- `src/text.rs` renders the time and date for Clock.
+- `src/pipes.rs` generates 3D pipes for Pipes.
+- `src/macintosh.rs` defines the pixel art desktop, font, clock and camera paths.
+- `src/macintosh/scenes.rs` defines additional Macintosh windows, tools and icons.
+- `README.md` covers installation, usage and configuration. Tests validate its TOML examples.
 
-## Проверка
+## Verification
 
-Запускай `cargo test --locked` и `git diff --cached --check`. Для сборки используй `cargo build --release --locked`. Результат — `target/release/ss-for-oled`. При изменении анимации проверь также отрисовку затронутого режима.
+Run `cargo test --locked` and `git diff --cached --check`. Build with `cargo build --release --locked`. The resulting binary is `target/release/ss-for-oled`. When changing an animation, also verify that the affected mode renders correctly.
