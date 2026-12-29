@@ -2,6 +2,8 @@
 
 A Vulkan screensaver for Wayland with nine modes. It starts after 10 minutes of inactivity, waits during video playback and closes on keyboard or mouse input.
 
+Stable releases are on `main`. Preview upcoming updates on [`dev`](https://github.com/itshalti/oled-screensaver/tree/dev) by adding `--branch dev` to the `cargo install` command below.
+
 ## Install
 
 Requires Cargo, systemd and a Wayland compositor with `wlr-layer-shell` and `ext-idle-notify` (Hyprland, Sway or niri).
