@@ -38,7 +38,6 @@ const MODES: &[(&str, &[Draw])] = &[
     ("BlackHole", &[d("vs_full", "fs_black_hole", 3, 1)]),
     ("Jellyfish", &[d("vs_full", "fs_jellyfish", 3, 1)]),
     ("Fluid", &[d("vs_full", "fs_fluid", 3, 1)]),
-    ("NeonCity", &[d("vs_full", "fs_neon_city", 3, 1)]),
     ("Sandbox", &[d("vs_full", "fs_sandbox", 3, 1)]),
 ];
 
@@ -75,7 +74,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// `allowed`: indices into the mode table (empty = all).
+    /// `allowed`: indices into the mode table (empty = all except Macintosh).
     pub async fn new(conn: &Connection, wl_surface: &WlSurface, w: u32, h: u32, allowed: Vec<usize>, settings: &crate::config::Config) -> Result<Self, Box<dyn Error>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
@@ -507,7 +506,8 @@ struct Rotation {
 impl Rotation {
     fn new(mut modes: Vec<usize>, forced: Option<usize>) -> Self {
         if modes.is_empty() {
-            modes.extend(0..MODES.len());
+            // The light Macintosh desktop is opt-in, even when previewed first.
+            modes.extend((0..MODES.len()).filter(|&i| MODES[i].0 != "Macintosh"));
         }
         modes.sort_unstable();
         modes.dedup();
@@ -577,11 +577,10 @@ mod tests {
 
     #[test]
     fn new_modes_are_distinct_and_accept_display_names() {
-        let mut ids = ["Black Hole", "Jellyfish", "Fluid", "Neon City"].map(|name| mode_index(name).unwrap());
+        let mut ids = ["Black Hole", "Jellyfish", "Fluid"].map(|name| mode_index(name).unwrap());
         ids.sort_unstable();
         assert!(ids.windows(2).all(|pair| pair[0] != pair[1]));
         assert_eq!(mode_index("blackhole"), mode_index("Black Hole"));
-        assert_eq!(mode_index("neoncity"), mode_index("Neon City"));
     }
 
     #[test]
@@ -605,7 +604,8 @@ mod tests {
     fn every_cycle_is_a_permutation_without_boundary_repeats() {
         let mut rng = 12345;
         let mut rotation = Rotation::new(vec![], None);
-        let all: Vec<_> = (0..MODES.len()).collect();
+        let mut all: Vec<_> = (0..MODES.len()).collect();
+        all.remove(mode_index("Macintosh").unwrap());
         let mut orders = std::collections::HashSet::new();
         let mut last = None;
         for _ in 0..1000 {
@@ -617,6 +617,22 @@ mod tests {
             assert_eq!(cycle, all);
         }
         assert!(orders.len() > 1);
+    }
+
+    #[test]
+    fn macintosh_preview_is_one_shot_unless_explicitly_configured() {
+        let mac = mode_index("Macintosh").unwrap();
+        let clock = mode_index("Clock").unwrap();
+        let mut rng = 43;
+        let mut preview = Rotation::new(vec![], Some(mac));
+        assert_eq!(preview.next(&mut rng), mac);
+        for _ in 0..3 * MODES.len() {
+            assert_ne!(preview.next(&mut rng), mac);
+        }
+        let mut explicit = Rotation::new(vec![mac, clock], Some(clock));
+        for expected in [clock, mac, clock, mac] {
+            assert_eq!(explicit.next(&mut rng), expected);
+        }
     }
 
     #[test]

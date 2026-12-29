@@ -14,8 +14,8 @@ timeout = 600
 # Monitor to show it on (names: `hyprctl monitors`, `wlr-randr`).
 output = "DP-1"
 
-# Modes to rotate through; empty = all.
-# Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh, BlackHole, Jellyfish, Fluid, NeonCity
+# Modes to rotate through; empty = all except Macintosh.
+# Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh, BlackHole, Jellyfish, Fluid
 modes = []
 
 # Minutes per mode before switching to another.
@@ -24,8 +24,8 @@ mode_minutes = 3
 # Fade to black after this many minutes of continuous screensaver playback.
 black_after_minutes = 45
 
-# Set to false for the classic light grey Macintosh desktop.
-dark_macintosh = true
+# Set to true for the optional dark Macintosh theme.
+dark_macintosh = false
 
 # Frame cap; 0 = monitor refresh rate (smoothest).
 fps = 0
@@ -50,7 +50,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { timeout: 600, output: "DP-1".into(), modes: Vec::new(), mode_minutes: 3.0, black_after_minutes: 45, dark_macintosh: true, fps: 0.0, ignore_players: vec!["spotify".into()] }
+        Self { timeout: 600, output: "DP-1".into(), modes: Vec::new(), mode_minutes: 3.0, black_after_minutes: 45, dark_macintosh: false, fps: 0.0, ignore_players: vec!["spotify".into()] }
     }
 }
 
@@ -121,10 +121,10 @@ mod tests {
     fn oled_defaults_apply_to_existing_configs() {
         let c = parse("mode_minutes = 5");
         assert_eq!(c.mode_minutes, 5.);
-        assert!(c.dark_macintosh);
-        assert_eq!(c.black_after_minutes, 45);
-        let c = parse("dark_macintosh = false\nblack_after_minutes = 20");
         assert!(!c.dark_macintosh);
+        assert_eq!(c.black_after_minutes, 45);
+        let c = parse("dark_macintosh = true\nblack_after_minutes = 20");
+        assert!(c.dark_macintosh);
         assert_eq!(c.black_after_minutes, 20);
     }
 
