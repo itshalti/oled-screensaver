@@ -59,7 +59,7 @@ pub struct Renderer {
     mode_start: f64,
     mode_delay: f32,
     rng: u64,
-    allowed: Vec<usize>,
+    rotation: Rotation,
     mode_secs: f32,
     pipes: pipes::Pipes,
     pipe_buf: wgpu::Buffer,
@@ -211,7 +211,6 @@ impl Renderer {
         });
 
         let mut rng = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) | 1;
-        let allowed = if allowed.is_empty() { (0..MODES.len()).collect() } else { allowed };
         let forced = std::env::var("SCREENSAVER_MODE").ok().and_then(|m| {
             let i = mode_index(&m);
             if i.is_none() {
@@ -219,7 +218,8 @@ impl Renderer {
             }
             i
         });
-        let mode = forced.unwrap_or_else(|| allowed[xorshift(&mut rng) as usize % allowed.len()]);
+        let mut rotation = Rotation::new(allowed, forced);
+        let mode = rotation.next(&mut rng);
 
         let pipe_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pipes"),
@@ -247,7 +247,7 @@ impl Renderer {
             mode_start: 0.0,
             mode_delay: FIRST_DELAY,
             rng,
-            allowed,
+            rotation,
             mode_secs,
             pipes: pipes::Pipes::new(rng),
             pipe_buf,
@@ -327,7 +327,7 @@ impl Renderer {
     pub fn render(&mut self) -> bool {
         let now = self.start.elapsed().as_secs_f64();
         if now - self.mode_start >= self.mode_secs as f64 {
-            self.mode = next_mode(&self.allowed, self.mode, xorshift(&mut self.rng));
+            self.mode = self.rotation.next(&mut self.rng);
             self.mode_start = now;
             self.mode_delay = 0.0;
             self.pipes = pipes::Pipes::new(xorshift(&mut self.rng)); // fresh scene each time Pipes comes up
@@ -444,10 +444,45 @@ pub fn mode_index(name: &str) -> Option<usize> {
     MODES.iter().position(|(n, _)| n.eq_ignore_ascii_case(name))
 }
 
-/// A random allowed mode other than `current` (stays put when only one is allowed).
-fn next_mode(allowed: &[usize], current: usize, rnd: u64) -> usize {
-    let others: Vec<usize> = allowed.iter().copied().filter(|&m| m != current).collect();
-    if others.is_empty() { current } else { others[rnd as usize % others.len()] }
+/// Incremental Fisher-Yates shuffle. The prefix contains modes already shown.
+struct Rotation {
+    modes: Vec<usize>,
+    shown: usize,
+    forced: Option<usize>,
+}
+
+impl Rotation {
+    fn new(mut modes: Vec<usize>, forced: Option<usize>) -> Self {
+        if modes.is_empty() {
+            modes.extend(0..MODES.len());
+        }
+        modes.sort_unstable();
+        modes.dedup();
+
+        Self { modes, shown: 0, forced }
+    }
+
+    fn next(&mut self, rng: &mut u64) -> usize {
+        // Count a forced first mode only if it belongs to the configured set.
+        if let Some(first) = self.forced.take() {
+            if let Some(i) = self.modes.iter().position(|&m| m == first) {
+                self.modes.swap(0, i);
+                self.shown = 1;
+            }
+            return first;
+        }
+        let mut end = self.modes.len();
+        if self.shown == end {
+            self.shown = 0;
+            // The previous cycle ended with the last element. Exclude it
+            // from the first draw only, unless there is just one mode.
+            end = (end - 1).max(1);
+        }
+        let pick = self.shown + xorshift(rng) as usize % (end - self.shown);
+        self.modes.swap(self.shown, pick);
+        self.shown += 1;
+        self.modes[self.shown - 1]
+    }
 }
 
 pub(crate) fn xorshift(s: &mut u64) -> u64 {
@@ -488,15 +523,35 @@ mod tests {
     }
 
     #[test]
-    fn next_mode_never_repeats_and_stays_allowed() {
-        let allowed = [0, 2, 5];
-        for rnd in 0..50 {
-            for cur in allowed {
-                let n = next_mode(&allowed, cur, rnd);
-                assert!(n != cur && allowed.contains(&n));
-            }
+    fn every_cycle_is_a_permutation_without_boundary_repeats() {
+        let mut rng = 12345;
+        let mut rotation = Rotation::new(vec![], None);
+        let all: Vec<_> = (0..MODES.len()).collect();
+        let mut orders = std::collections::HashSet::new();
+        let mut last = None;
+        for _ in 0..1000 {
+            let mut cycle: Vec<_> = all.iter().map(|_| rotation.next(&mut rng)).collect();
+            assert_ne!(last, cycle.first().copied());
+            last = cycle.last().copied();
+            orders.insert(cycle.clone());
+            cycle.sort_unstable();
+            assert_eq!(cycle, all);
         }
-        assert_eq!(next_mode(&[3], 3, 7), 3, "a single mode stays");
+        assert!(orders.len() > 1);
+    }
+
+    #[test]
+    fn forced_start_counts_once_and_duplicate_modes_are_ignored() {
+        let mut rng = 17;
+        let mut rotation = Rotation::new(vec![2, 5, 2, 5], Some(5));
+        assert_eq!(rotation.next(&mut rng), 5);
+        for expected in [2, 5, 2, 5] {
+            assert_eq!(rotation.next(&mut rng), expected);
+        }
+        let mut single = Rotation::new(vec![3], Some(7));
+        assert_eq!(single.next(&mut rng), 7);
+        assert_eq!(single.next(&mut rng), 3);
+        assert_eq!(single.next(&mut rng), 3);
     }
 
     #[test]

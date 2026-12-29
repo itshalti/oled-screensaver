@@ -35,6 +35,8 @@ fps = 0             # monitor refresh rate
 ignore_players = ["spotify"]  # allow the screensaver during playback
 ```
 
+Each launch starts a new shuffle. Every enabled mode plays once per cycle. With multiple modes, consecutive cycles never repeat the same mode at the boundary.
+
 **Modes** — Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox and Macintosh. Macintosh has a light background, 24 scenes and a live clock.
 
 <details>
