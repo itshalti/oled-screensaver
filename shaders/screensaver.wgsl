@@ -5,7 +5,8 @@ struct U {
     res: vec2f,
     time: f32,
     fade: f32,          // content opacity (mode fade in/out)
-    text_rect: vec4f,   // clock text quad: x, y, w, h in px
+    text_rect: vec4f,   // clock quad (x,y,w,h) or Macintosh camera (x,y,field,age)
+    next_camera: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex: texture_2d<f32>;
@@ -537,4 +538,86 @@ fn sb_sky(fc: vec2f, v: vec2f, b: vec2f, t: vec2f, px: f32, scroll: f32, day: f3
     if (bat) { col = vec3f(0.07, 0.05, 0.09); }
     if (any(glow > vec3f(0.0))) { col = glow; }
     return out(col, 1.0);
+}
+
+// Macintosh: oblique view of raised graphite squares on cool grey paper.
+// Rotate on the desktop first, then foreshorten along the screen's vertical.
+// This gives the two pixel axes different slopes, as on a tilted display.
+fn mac_plane(uv:vec2f) -> vec2f {
+    let v = uv * vec2f(1.,1.36) / max(0.75,1.-0.085*uv.y);
+    return mat2x2f(0.93358,0.35837,-0.35837,0.93358)*v;
+}
+
+fn mac_ink(coord:vec2f, size:vec2f, phase:f32) -> f32 {
+    let cell = coord-size*floor(coord/size);
+    let mask = textureLoad(tex, vec2i(cell), 0).rg;
+    let stage = round(mask.g * 255.);
+    let typed = min(13.,floor(max(0.,phase-1.6)*2.5));
+    let progress = select(typed, 15.+max(0.,phase-1.)*30., stage >= 16.);
+    let visible = step(stage, progress);
+    var ink = mask.r * visible;
+    // The first column of the next letter carries the blinking insertion point.
+    if stage == typed+1. && fract(phase*1.6)<0.55 &&
+        round(textureLoad(tex, vec2i(cell)-vec2i(1,0), 0).g*255.) != stage {
+        ink = 1.;
+    }
+    var mouse = floor(mix(vec2f(61.,115.),vec2f(116.,93.),smoothstep(1.,5.,phase))
+                    + vec2f(65.,-12.)*smoothstep(7.,11.,phase));
+    // A dark selection follows the pointer down each open menu.
+    if cell.y>=814. && cell.y<964. && cell.x>=172. {
+        var menu=vec3f(172.,68.,5.);
+        if cell.x>=244. {menu=vec3f(244.,68.,4.);}
+        if cell.x>=317. {menu=vec3f(317.,98.,7.);}
+        let cursor = 837.+14.*menu.z*smoothstep(1.,10.,phase);
+        let row = 834.+14.*round((cursor-837.)/14.);
+        if cell.x>menu.x && cell.x<menu.x+menu.y-1. && cell.y>=row && cell.y<row+14. {
+            ink = 1.-ink;
+        }
+        mouse = vec2f(menu.x+menu.y-19.,floor(cursor));
+    }
+    if cell.y>=559. && cell.y<628. && cell.x<204. {
+        mouse = floor(vec2f(168.-122.*smoothstep(2.,8.,phase),610.));
+        if phase>8. && phase<9.5 && all(abs(cell-vec2f(43.,608.))<vec2f(18.,7.)){ink=1.-ink;}
+    }
+    if cell.x==346. && cell.y>=540. && cell.y<555. && fract(phase*1.6)<0.5 {ink=1.;}
+    let pointer = cell-mouse;
+    if all(pointer>=vec2f(0.)) && pointer.x<9. && pointer.y<13. {
+        let arrow = array<u32,13>(256,384,448,480,496,504,508,510,480,352,48,24,24);
+        if (arrow[u32(pointer.y)] & (256u >> u32(pointer.x))) != 0u { ink = 1.; }
+    }
+    if phase>5. && phase<7. && all(abs(cell-vec2f(112.,89.))<vec2f(10.,10.)) {
+        ink = 1.-ink;
+    }
+    return ink;
+}
+
+fn mac_view(uv:vec2f, cam:vec4f) -> f32 {
+    let p = cam.xy + mac_plane(uv)*cam.z;
+    let size = vec2f(textureDimensions(tex));
+    let ink = mac_ink(floor(p),size,cam.w);
+    let aa = clamp(fwidth(p)*0.55, vec2f(0.01),vec2f(0.49));
+    let q = abs(fract(p)-0.5);
+    let edge = 1.-smoothstep(vec2f(0.455)-aa,vec2f(0.455)+aa,q);
+    // Project the shadow onto the paper, with a constant screen-space light
+    // direction. The footprint scales with the pixel pitch, including zoom.
+    let base = p - mac_plane(vec2f(0.06,0.39));
+    // Filter after visibility is resolved so undrawn strokes cast no shadow.
+    let origin = floor(base-0.5);
+    let w = fract(base-0.5);
+    let top = mix(mac_ink(origin,size,cam.w),mac_ink(origin+vec2f(1,0),size,cam.w),w.x);
+    let bottom = mix(mac_ink(origin+vec2f(0,1),size,cam.w),mac_ink(origin+1.,size,cam.w),w.x);
+    let soft = 1.-smoothstep(vec2f(0.21),vec2f(0.72),abs(fract(base)-0.5));
+    let shadow = mix(top,bottom,w.y)*(0.13+0.12*soft.x*soft.y);
+    return mix(shadow,0.94,ink*edge.x*edge.y);
+}
+
+@fragment fn fs_macintosh(i: VOut) -> @location(0) vec4f {
+    let uv = (i.pos.xy - 0.5 * u.res) / min(u.res.y, u.res.x * 0.85);
+    var shade = mac_view(uv,u.text_rect);
+    if u.next_camera.w > -1. {
+        shade = mix(shade,mac_view(uv,u.next_camera),smoothstep(-1.,0.,u.next_camera.w));
+    }
+    let paper = vec3f(0.786,0.781,0.811) - 0.028*dot(uv,uv);
+    let col = mix(paper,vec3f(0.265,0.26,0.30),shade);
+    return out(col + dither(i.pos.xy),1.);
 }

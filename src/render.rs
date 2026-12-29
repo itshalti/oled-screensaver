@@ -7,7 +7,7 @@ use std::{collections::HashMap, error::Error, f32::consts::PI, ptr::NonNull, tim
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle};
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 
-use crate::{pipes, text};
+use crate::{macintosh, pipes, text};
 
 const BLACK_FADE: f32 = 2.5; // desktop -> black
 const FIRST_DELAY: f32 = 1.8; // animation starts fading in while the black settles
@@ -34,6 +34,7 @@ const MODES: &[(&str, &[Draw])] = &[
     ("Waves", &[d("vs_wave", "fs_line", 2 * 257, 9)]),
     ("Clock", &[d("vs_dot", "fs_dot", 4, 140), d("vs_text", "fs_text", 4, 1)]),
     ("Pipes", &[d("vs_pipe", "fs_pipe", PIPE_VERTS, 0)]), // instance count comes from the simulation
+    ("Macintosh", &[d("vs_full", "fs_macintosh", 3, 1)]),
     ("Sandbox", &[d("vs_full", "fs_sandbox", 3, 1)]),
 ];
 
@@ -199,7 +200,7 @@ impl Renderer {
 
         let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 32,
+            size: 48,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -304,15 +305,19 @@ impl Renderer {
         }
     }
 
-    /// Re-rasterize the clock once the minute changes.
-    fn update_text(&mut self) {
-        let Some(font) = &self.font else { return };
+    /// The Macintosh control panel also displays seconds.
+    fn update_text(&mut self, desktop: bool) {
         let now = chrono::Local::now();
-        let time = now.format("%H:%M").to_string();
+        let time = format!("{desktop}:{}", now.timestamp() / if desktop { 1 } else { 60 });
         if time == self.text_key {
             return;
         }
-        let mask = text::render(font, &time, &now.format("%A, %-d %B").to_string());
+        let mask = if desktop {
+            macintosh::render(now.naive_local())
+        } else {
+            let Some(font) = &self.font else { return };
+            text::render(font, &now.format("%H:%M").to_string(), &now.format("%A, %-d %B").to_string())
+        };
         self.bind_group = Self::make_bind_group(&self.device, &self.queue, &self.bgl, &self.ubuf, &self.sampler, mask.w, mask.h, &mask.rg);
         self.text_size = (mask.w as f32, mask.h as f32);
         self.text_key = time;
@@ -348,13 +353,17 @@ impl Renderer {
 
         let (w, h) = (self.config.width as f32, self.config.height as f32);
         let mut rect = [0.0f32; 4];
-        if MODES[self.mode].0 == "Clock" {
-            self.update_text();
+        let mut next = [0.0f32; 4];
+        if MODES[self.mode].0 == "Macintosh" {
+            self.update_text(true);
+            [rect, next] = macintosh::camera(t);
+        } else if MODES[self.mode].0 == "Clock" {
+            self.update_text(false);
             let (tw, th) = self.text_size;
             // slow Lissajous drift so no pixel stays lit
             rect = [(w - tw) / 2.0 + (t * 0.031).sin() * w * 0.3, (h - th) / 2.0 + (t * 0.047).sin() * h * 0.3, tw, th];
         }
-        let uniforms = [w, h, t, fade, rect[0], rect[1], rect[2], rect[3]];
+        let uniforms = [w, h, t, fade, rect[0], rect[1], rect[2], rect[3], next[0], next[1], next[2], next[3]];
         let bytes: Vec<u8> = uniforms.iter().flat_map(|f| f.to_ne_bytes()).collect();
         self.queue.write_buffer(&self.ubuf, 0, &bytes);
 

@@ -15,7 +15,7 @@ timeout = 600
 output = "DP-1"
 
 # Modes to rotate through; empty = all.
-# Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox
+# Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh
 modes = []
 
 # Minutes per mode before switching to another.

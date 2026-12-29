@@ -1,8 +1,8 @@
 # ss-for-oled
 
-Animated screensaver for OLED monitors on Wayland. Pure black background, nothing stays still. Rendered on the GPU (~2% CPU).
+Animated screensaver for OLED monitors on Wayland. Moving scenes with black backgrounds except for the light Macintosh desktop. Rendered on the GPU (~2% CPU).
 
-Modes: topographic lines, clock, starfield, aurora, Lissajous, waves, 3D pipes, a pixel-art world with a day/night cycle, torch-lit caves, water and lava.
+Modes: topographic lines, clock, starfield, aurora, Lissajous, waves, 3D pipes, a pixel-art world with a day/night cycle, torch-lit caves, water and lava, and a classic Macintosh desktop with a moving camera, local clock and date.
 
 Needs a compositor with `wlr-layer-shell` and `ext-idle-notify` (Hyprland, Sway, niri…), Vulkan and systemd.
 
@@ -40,7 +40,7 @@ Edit `~/.config/ss-for-oled/config.toml` in any text editor and save. Changes ap
 ```toml
 timeout = 600        # seconds without input before it starts
 output = "DP-1"      # monitor name: see `hyprctl monitors` (Sway: `swaymsg -t get_outputs`)
-modes = []           # modes to show; empty = all: Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox
+modes = []           # modes to show; empty = all: Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh
 mode_minutes = 5     # minutes per mode before switching
 fps = 0              # frame cap; 0 = monitor refresh rate (smoothest)
 ignore_players = ["spotify"]   # players whose playback does not keep it away
@@ -55,6 +55,8 @@ Start after 5 minutes:
 ```toml
 timeout = 300
 ```
+
+For the classic light grey desktop alone, use `modes = ["Macintosh"]`. The 24 shots take 4 minutes 48 seconds including crossfades. The loop features Finder, clocks with local time and date, Control Panel, Calculator, Puzzle, startup and save dialogs, MacPaint tools and handwriting, text editing, menus and a grid of icons. All desktop actions are simulated. Unlike the dark modes it lights the whole panel.
 
 Only topographic lines and the clock:
 
