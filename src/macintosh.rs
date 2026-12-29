@@ -392,6 +392,8 @@ const TRACKS: &[[f32; 6]] = &[
     [217., 1038., 92., 113., -19., -18.], // Icon collage
 ];
 
+pub const LOOP_SECONDS: f32 = SHOT * TRACKS.len() as f32;
+
 pub fn camera(t: f32) -> [[f32; 4]; 2] {
     let index = (t / SHOT) as usize;
     let phase = t % SHOT;

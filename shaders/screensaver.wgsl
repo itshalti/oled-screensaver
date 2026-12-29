@@ -7,6 +7,7 @@ struct U {
     fade: f32,          // content opacity (mode fade in/out)
     text_rect: vec4f,   // clock quad (x,y,w,h) or Macintosh camera (x,y,field,age)
     next_camera: vec4f,
+    dark_macintosh: f32,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex: texture_2d<f32>;
@@ -618,6 +619,200 @@ fn mac_view(uv:vec2f, cam:vec4f) -> f32 {
         shade = mix(shade,mac_view(uv,u.next_camera),smoothstep(-1.,0.,u.next_camera.w));
     }
     let paper = vec3f(0.786,0.781,0.811) - 0.028*dot(uv,uv);
-    let col = mix(paper,vec3f(0.265,0.26,0.30),shade);
+    let light = mix(paper,vec3f(0.265,0.26,0.30),shade);
+    let dark = vec3f(0.50,0.57,0.64)*shade;
+    let col = select(light,dark,u.dark_macintosh>0.5);
     return out(col + dither(i.pos.xy),1.);
+}
+
+// ---------- Black Hole: projected disk, two lensed arcs and bent starlight ----------
+fn sky_dust(p: vec2f, seed: f32) -> f32 {
+    let id = floor(p);
+    let star = hash2(id + seed);
+    let q = fract(p) - 0.18 - 0.64*vec2f(hash2(id+2.7),hash2(id+4.3));
+    return smoothstep(0.75,1.,star)*exp(-dot(q,q)*230.);
+}
+
+fn orbit_noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let a = smoothstep(vec2f(0.), vec2f(1.), fract(p));
+    return mix(mix(hash2(i),hash2(i+vec2f(1,0)),a.x),
+               mix(hash2(i+vec2f(0,1)),hash2(i+1.),a.x),a.y);
+}
+
+@fragment fn fs_black_hole(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+    let t = u.time;
+    let centre = 0.5 + vec2f(0.215*sin(0.067*t),0.19*sin(t*0.093+1.));
+    let q = (fc.xy-centre*u.res)/min(u.res.y,u.res.x);
+    let tilt = -0.22+0.29*sin(0.073*t);
+    let p = mat2x2f(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*q/(0.154+0.022*sin(t*0.13));
+    let r = max(length(p),0.005);
+    let warped = q*(1.-0.85/(r*r+0.08)) + centre*0.6 + vec2f(t*0.004,0.);
+    let stars = sky_dust(warped*46.,5.)+0.5*sky_dust(warped*93.,12.);
+    let rim = abs(r-1.);
+    let halo = vec3f(1.,0.43,0.12)*(0.15*exp(-rim*4.)+0.65*exp(-rim*95.));
+    var col = stars*vec3f(0.54,0.69,0.9)*smoothstep(1.,1.4,r)+halo;
+    // The upper image of the far side wraps around the shadow.
+    let bend = select(0.89,-0.46,p.y>0.)*exp(-0.74*p.x*p.x);
+    let v = p.y+bend;
+    let disk = length(vec2f(p.x, v*5.7));
+    let a = atan2(v*5.7,p.x);
+    let phi = a - t*1.35/pow(max(disk,1.),1.35) + disk*2.7;
+    let uv = vec2f(cos(phi),sin(phi));
+    let gas = orbit_noise(uv*4.+disk*14.)*0.52+orbit_noise(uv*9.+disk*41.)*0.34+orbit_noise(uv*19.+disk*97.)*0.14;
+    let emission = smoothstep(0.68,1.37,disk)*(1.-smoothstep(1.45,4.1,disk));
+    let arc = exp(-abs(r-1.11)*12.)*(0.6+0.37*sin(27.*r+phi*4.));
+    let heat = clamp(0.95-0.31*(disk-1.)-p.x*0.095,0.,1.);
+    let fire = mix(vec3f(0.94,0.18,0.035),vec3f(1.,0.84,0.57),heat);
+    col += fire*(emission*(0.14+gas*gas*1.95)+arc*0.9)*(1.-0.15*clamp(p.x,-2.,2.));
+    col += vec3f(0.31,0.094,0.022)*exp(-2.2*abs(v)-0.58*abs(p.x));
+    return out(min(col,vec3f(1.))*smoothstep(0.965,1.002,r),1.);
+}
+
+// ---------- Jellyfish: pulsing bells, radial canals and trailing filaments ----------
+fn medusa(p:vec2f, t:f32, tint:vec3f) -> vec3f {
+    if abs(p.x)>1.38 || p.y < -1.35 || p.y>3.9 {return vec3f(0.);}
+    let beat = sin(t*2.15);
+    let x = p.x/(0.93+0.10*beat);
+    let y = p.y/(0.95-0.11*beat);
+    let lip = 0.055*cos(24.*x+beat)+0.085*cos(9.*x);
+    let shell = length(vec2f(x,y));
+    let gate = 1.-smoothstep(lip,lip+0.035,y);
+    let skirt = sqrt(max(0.,1.-x*x));
+    let rear = exp(-30.*abs(y+0.20*skirt-lip))*skirt;
+    let front = exp(-36.*abs(y-0.09*skirt-lip))*skirt;
+    let inside = (1.-smoothstep(0.96,1.01,shell))*gate;
+    let heading = atan2(x, max(0.025,1.+y));
+    let veins = pow(0.5+0.5*cos(24.*heading+1.4*y),12.);
+    let rim = exp(-40.*abs(shell-0.97))*gate;
+    let edge = exp(-32.*abs(y-lip))*(1.-smoothstep(0.87,1.,abs(x)));
+    let pearl = exp(-8.*(x*x+(y+0.32)*(y+0.32)));
+    var col = tint*(inside*(0.095+0.23*veins+0.12*shell)+0.59*rim+0.49*edge+0.34*rear+0.44*front);
+    col += vec3f(0.83,0.47,0.77)*pearl*(0.48+0.20*beat);
+    col += tint*exp(-5.*abs(shell-0.99))*0.14*gate;
+    if p.y>0. {
+        let d = p.y;
+        for(var i=0;i<13;i++){
+            let k=f32(i);
+            let f=k/6.-1.;
+            let len=1.6+1.95*hash(42.+k);
+            let env=(1.-smoothstep(0.28*len,len,d))*smoothstep(0.,0.13,d);
+            let trail = f*(0.72+0.055*sin(2.15*t-d*3.)) + d*0.115*sin(3.*d-t*1.6+k*0.53)
+                         + 0.08*sin(d*7.-t*2.3+k)*min(d,1.);
+            let delta = abs(p.x-trail);
+            let strand = exp(-delta*85.)+0.16*exp(-delta*19.);
+            let frill = exp(-delta*12.)*(0.5+0.5*cos(28.*d+3.*k-t*3.));
+            col += env*tint*(0.54*strand+select(0.,0.19*frill,abs(f)<0.42));
+        }
+    }
+    return col;
+}
+
+@fragment fn fs_jellyfish(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+    let uv=fc.xy/u.res;
+    let t=u.time;
+    let aspect=vec2f(u.res.x/u.res.y,1.);
+    var col = vec3f(0.18,0.6,0.93)*0.46*sky_dust((uv*aspect+vec2f(0.003,0.024)*t)*16.,3.);
+    for(var i=0;i<6;i++){
+        let k=f32(i);
+        let phase=t*(0.73+0.09*k)+k*5.;
+        let radius=0.053+0.019*k;
+        let x=0.135+0.144*k+0.085*sin(t*0.21+k*3.);
+        let y=1.2-1.8*fract(t*(0.019+0.003*k)+k*0.378+0.54)+0.012*sin(2.15*phase);
+        let q=(uv-vec2f(x,y))*aspect/radius;
+        let a=0.18*cos(t*0.21+k*3.);
+        let p=mat2x2f(cos(a),-sin(a),sin(a),cos(a))*q;
+        let tint=mix(vec3f(0.1,0.9,1.),vec3f(0.93,0.31,0.94),0.5+0.5*sin(k*4.+0.12*t));
+        col += medusa(p,phase,tint)*(0.56+0.084*k);
+    }
+    return out(min(col,vec3f(1.)),1.);
+}
+
+// ---------- Fluid: advected dye folds in a time-varying curl field ----------
+@fragment fn fs_fluid(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+    let t=u.time*0.26;
+    let q=(fc.xy-0.5*u.res)/min(u.res.x,u.res.y);
+    var p=q*3.1+vec2f(sin(t*0.75),cos(t*0.53));
+    for(var j=1;j<=6;j++){
+        let f=f32(j);
+        p.x+=0.67*sin(p.y*f+t+0.4*f)/f;
+        p.y+=0.71*cos(p.x*f-t*0.72+f)/f;
+    }
+    let stream = p.y+sin(p.x*1.25+t*0.83)+0.24*cos(t+p.x*2.45);
+    let width=0.66+0.23*sin(p.x*2.+t);
+    // Broaden compressed folds to avoid single-pixel flashes at sharp bends.
+    let spread=clamp(fwidth(stream)*min(u.res.x,u.res.y)*0.024,0.,0.6);
+    let body=exp(-abs(stream)/(width+spread)*2.15);
+    let silk=0.5+0.5*cos(27.*stream+2.4*sin(11.*stream+t)+t*2.);
+    let detail=0.5+0.5*cos(89.*stream+p.x*3.5-t);
+    let hue=0.6+0.28*sin(t*0.34+p.x*0.91+stream*1.3);
+    let ink=hsl(hue,0.86,0.52);
+    let line=pow(silk,6.)*(0.7+0.3*detail)*(1.-spread);
+    let col=body*(ink*(0.30+0.47*silk)+vec3f(0.45,0.74,0.93)*line*0.57)
+          + 0.14*ink*exp(-abs(stream)*11.);
+    return out(min(col,vec3f(1.)),1.);
+}
+
+// ---------- Neon City: scrolling waterfront with five layers of parallax ----------
+fn neon_tower(pos:vec2f, layer:f32, t:f32, base:vec3f) -> vec3f {
+    let zoom=0.075+layer*0.036;
+    let x=pos.x/zoom + t*(0.075+0.045*layer)+layer*39.;
+    let id=floor(x);
+    let seed=hash(id*1.76+layer*181.);
+    let height=(0.12+0.42*seed*seed)*(1.13-0.155*layer);
+    let y=pos.y-height;
+    let u=fract(x);
+    let w=0.34+0.14*hash(id+7.);
+    let edge=abs(u-0.5)-w;
+    let hue=select(vec3f(0.06,0.68,1.),vec3f(1.,0.105,0.52),hash(id+43.)>0.48);
+    var col=base;
+    if seed>0.71 && abs(u-0.5)<0.013 && y<0.073 {col=vec3f(0.025,0.02,0.06);}
+    if seed>0.71 {
+        col+=vec3f(0.95,0.035,0.08)*exp(-length(vec2f((u-0.5)*zoom,y-0.073))*245.)*(0.6+0.35*sin(t*3.+id));
+    }
+    if edge>0. || y>0. {
+        return col+hue*0.14*exp(-190.*length(max(vec2f(edge*zoom,y),vec2f(0.))));
+    }
+    let side=u>0.70;
+    let brick=vec2f(u*12.,pos.y/zoom*8.);
+    let lit=hash2(floor(brick)+vec2f(id,31.*id));
+    let pane=abs(fract(brick)-0.5);
+    let glass=(1.-smoothstep(0.22,0.39,pane.x))*(1.-smoothstep(0.16,0.33,pane.y));
+    let light=mix(hue,vec3f(1.,0.62,0.25),step(0.83,lit));
+    let fog=1.-layer*0.23;
+    col=vec3f(0.046,0.04,0.125)*fog+0.035*hue*pos.y;
+    col+=light*glass*smoothstep(0.5,0.95,lit)*0.63;
+    col*=select(1.,0.48,side);
+    let strip=min(abs(y+0.006),abs(u-0.7)*zoom);
+    if seed>0.5 {col+=hue*0.80*exp(-strip*450.);}
+    if seed<0.26 && u>0.23 && u<0.63 && y> -0.07 && y< -0.02 {
+        col+=hue*(0.36+0.46*step(0.42,hash2(floor(vec2f(u*30.,y*200.))+id)));
+    }
+    return col;
+}
+
+@fragment fn fs_neon_city(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+    let t=u.time;
+    let uv=(fc.xy-0.5*u.res)/u.res.y;
+    let h=0.245+0.105*sin(t*0.091);
+    let water=uv.y-h;
+    let ripple=sin(471.*water+t*3.+uv.x*12.)+sin(950.*water-t*2.+uv.x*25.);
+    let p=vec2f(uv.x+max(water,0.)*0.095*ripple,abs(water));
+    let sky=vec2f(uv.x+0.008*t,uv.y);
+    let moon=length(uv-vec2f(0.55*sin(t*0.057),h-0.54+0.082*sin(t*0.13)));
+    var col=vec3f(0.27,0.053,0.37)*exp(-abs(p.y-0.25)*6.);
+    col+=vec3f(0.48,0.28,0.57)*sky_dust(sky*29.,4.);
+    col+=vec3f(0.95,0.33,0.43)*(0.33*exp(-moon*8.)+0.61*(1.-smoothstep(0.081,0.083,moon)));
+    for(var i=0;i<5;i++){
+        col=neon_tower(p,f32(i),t,col);
+    }
+    // Passing lights above the quay and broken trails on the water.
+    for(var i=0;i<2;i++){
+        let k=f32(i);
+        let x=fract((p.x+t*(0.31-0.75*k))*1.6)-0.5;
+        let y=p.y-0.018-0.017*k;
+        col+=mix(vec3f(0.96,0.08,0.23),vec3f(0.12,0.73,1.),k)*exp(-abs(y)*359.-abs(x)*16.);
+    }
+    if water>0. {col*=exp(-5.*water)*(0.48+0.21*ripple);}
+    return out(min(col,vec3f(1.)),1.);
 }

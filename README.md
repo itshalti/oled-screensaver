@@ -1,6 +1,6 @@
 # ss-for-oled
 
-A Vulkan screensaver for Wayland with nine modes. It starts after 10 minutes of inactivity, waits during video playback and closes on keyboard or mouse input.
+A Vulkan screensaver for Wayland with 13 modes. It starts after 10 minutes of inactivity, waits during video playback and closes on keyboard or mouse input.
 
 Stable releases are on `main`. Preview upcoming updates on [`dev`](https://github.com/itshalti/oled-screensaver/tree/dev) by adding `--branch dev` to the `cargo install` command below.
 
@@ -30,14 +30,18 @@ Edit `config.toml` and save. No restart needed.
 timeout = 600       # idle seconds
 output = "DP-1"     # monitor name
 modes = []          # all modes
-mode_minutes = 5
+mode_minutes = 3
+black_after_minutes = 45
+dark_macintosh = true
 fps = 0             # monitor refresh rate
 ignore_players = ["spotify"]  # allow the screensaver during playback
 ```
 
 Each launch starts a new shuffle. Every enabled mode plays once per cycle. With multiple modes, consecutive cycles never repeat the same mode at the boundary.
 
-**Modes** — Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox and Macintosh. Macintosh has a light background, 24 scenes and a live clock.
+**Modes** — Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh, BlackHole, Jellyfish, Fluid and NeonCity.
+
+**OLED care** — Dimming starts after 5 minutes of playback. After 45 minutes the screen goes black and rendering pauses until input. Mode changes keep the same timer. This reduces exposure but cannot guarantee against burn-in. Set `dark_macintosh = false` for the classic light theme.
 
 <details>
 <summary>Example settings</summary>

@@ -15,11 +15,17 @@ timeout = 600
 output = "DP-1"
 
 # Modes to rotate through; empty = all.
-# Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh
+# Topo, Starfield, Aurora, Lissajous, Waves, Clock, Pipes, Sandbox, Macintosh, BlackHole, Jellyfish, Fluid, NeonCity
 modes = []
 
 # Minutes per mode before switching to another.
-mode_minutes = 5
+mode_minutes = 3
+
+# Fade to black after this many minutes of continuous screensaver playback.
+black_after_minutes = 45
+
+# Set to false for the classic light grey Macintosh desktop.
+dark_macintosh = true
 
 # Frame cap; 0 = monitor refresh rate (smoothest).
 fps = 0
@@ -36,13 +42,15 @@ pub struct Config {
     pub output: String,
     pub modes: Vec<String>,
     pub mode_minutes: f32,
+    pub black_after_minutes: u32,
+    pub dark_macintosh: bool,
     pub fps: f64,
     pub ignore_players: Vec<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { timeout: 600, output: "DP-1".into(), modes: Vec::new(), mode_minutes: 5.0, fps: 0.0, ignore_players: vec!["spotify".into()] }
+        Self { timeout: 600, output: "DP-1".into(), modes: Vec::new(), mode_minutes: 3.0, black_after_minutes: 45, dark_macintosh: true, fps: 0.0, ignore_players: vec!["spotify".into()] }
     }
 }
 
@@ -76,6 +84,7 @@ pub fn parse(s: &str) -> Config {
     });
     c.timeout = c.timeout.max(1);
     c.mode_minutes = c.mode_minutes.max(0.25); // shorter would cut the fades
+    c.black_after_minutes = c.black_after_minutes.max(1);
     c.fps = c.fps.max(0.0);
     c
 }
@@ -106,6 +115,17 @@ mod tests {
             let c: Config = toml::from_str(b).unwrap_or_else(|e| panic!("README example does not parse:\n{b}\n{e}"));
             assert_eq!(parse(b).modes.len(), c.modes.len(), "unknown mode name in README example:\n{b}");
         }
+    }
+
+    #[test]
+    fn oled_defaults_apply_to_existing_configs() {
+        let c = parse("mode_minutes = 5");
+        assert_eq!(c.mode_minutes, 5.);
+        assert!(c.dark_macintosh);
+        assert_eq!(c.black_after_minutes, 45);
+        let c = parse("dark_macintosh = false\nblack_after_minutes = 20");
+        assert!(!c.dark_macintosh);
+        assert_eq!(c.black_after_minutes, 20);
     }
 
     #[test]

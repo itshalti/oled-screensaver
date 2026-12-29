@@ -160,7 +160,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     std::fs::write(pidfile(), std::process::id().to_string())?;
     let cfg = config::load();
     // env vars override the config, handy for trying things out
-    let want = std::env::var("SCREENSAVER_OUTPUT").unwrap_or(cfg.output);
+    let want = std::env::var("SCREENSAVER_OUTPUT").unwrap_or_else(|_| cfg.output.clone());
     // 0 (default) = one frame per monitor refresh (vsync-paced: smoothest, no judder)
     let fps: f64 = std::env::var("SCREENSAVER_FPS").ok().and_then(|v| v.parse().ok()).unwrap_or(cfg.fps);
     let modes = cfg.modes.iter().filter_map(|m| render::mode_index(m)).collect();
@@ -214,7 +214,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let (w, h) = state.new_size.take().unwrap_or((1920, 1080));
 
-    let mut renderer = pollster::block_on(render::Renderer::new(&conn, &surface, w, h, modes, cfg.mode_minutes * 60.0))?;
+    let mut renderer = pollster::block_on(render::Renderer::new(&conn, &surface, w, h, modes, &cfg))?;
 
     let frame = if fps > 0.0 { Duration::from_secs_f64(1.0 / fps) } else { Duration::ZERO };
     let mut next = Instant::now();
@@ -227,8 +227,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         if let Some((w, h)) = state.new_size.take() {
             renderer.resize(w, h);
+            next = Instant::now();
         }
 
+        // The last opaque black frame stays on screen without GPU work.
+        if renderer.blanked() {
+            queue.blocking_dispatch(&mut state)?;
+            continue;
+        }
         let now = Instant::now();
         if now >= next {
             if renderer.render() && !opaque {
@@ -239,6 +245,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 surface.set_opaque_region(Some(&region));
                 region.destroy();
                 opaque = true;
+            }
+            if renderer.blanked() {
+                continue;
             }
             next += frame;
             if next < now {

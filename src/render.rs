@@ -35,6 +35,10 @@ const MODES: &[(&str, &[Draw])] = &[
     ("Clock", &[d("vs_dot", "fs_dot", 4, 140), d("vs_text", "fs_text", 4, 1)]),
     ("Pipes", &[d("vs_pipe", "fs_pipe", PIPE_VERTS, 0)]), // instance count comes from the simulation
     ("Macintosh", &[d("vs_full", "fs_macintosh", 3, 1)]),
+    ("BlackHole", &[d("vs_full", "fs_black_hole", 3, 1)]),
+    ("Jellyfish", &[d("vs_full", "fs_jellyfish", 3, 1)]),
+    ("Fluid", &[d("vs_full", "fs_fluid", 3, 1)]),
+    ("NeonCity", &[d("vs_full", "fs_neon_city", 3, 1)]),
     ("Sandbox", &[d("vs_full", "fs_sandbox", 3, 1)]),
 ];
 
@@ -61,6 +65,9 @@ pub struct Renderer {
     rng: u64,
     rotation: Rotation,
     mode_secs: f32,
+    blackout: f32,
+    dark_macintosh: bool,
+    blanked: bool,
     pipes: pipes::Pipes,
     pipe_buf: wgpu::Buffer,
     uploaded: usize, // pieces already in pipe_buf
@@ -68,8 +75,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// `allowed`: indices into the mode table (empty = all), `mode_secs`: time per mode.
-    pub async fn new(conn: &Connection, wl_surface: &WlSurface, w: u32, h: u32, allowed: Vec<usize>, mode_secs: f32) -> Result<Self, Box<dyn Error>> {
+    /// `allowed`: indices into the mode table (empty = all).
+    pub async fn new(conn: &Connection, wl_surface: &WlSurface, w: u32, h: u32, allowed: Vec<usize>, settings: &crate::config::Config) -> Result<Self, Box<dyn Error>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
             raw_display_handle: Some(RawDisplayHandle::Wayland(WaylandDisplayHandle::new(
@@ -200,7 +207,7 @@ impl Renderer {
 
         let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 48,
+            size: 64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -248,7 +255,10 @@ impl Renderer {
             mode_delay: FIRST_DELAY,
             rng,
             rotation,
-            mode_secs,
+            mode_secs: settings.mode_minutes * 60.,
+            blackout: settings.black_after_minutes as f32 * 60.,
+            dark_macintosh: settings.dark_macintosh,
+            blanked: false,
             pipes: pipes::Pipes::new(rng),
             pipe_buf,
             uploaded: 0,
@@ -296,8 +306,13 @@ impl Renderer {
         })
     }
 
+    pub fn blanked(&self) -> bool {
+        self.blanked
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         if w > 0 && h > 0 && (w, h) != (self.config.width, self.config.height) {
+            self.blanked = false;
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
@@ -326,6 +341,9 @@ impl Renderer {
     /// Draws one frame; returns true once the backdrop is fully black (surface opaque).
     pub fn render(&mut self) -> bool {
         let now = self.start.elapsed().as_secs_f64();
+        if now >= self.blackout as f64 {
+            return self.present_black();
+        }
         if now - self.mode_start >= self.mode_secs as f64 {
             self.mode = self.rotation.next(&mut self.rng);
             self.mode_start = now;
@@ -336,7 +354,9 @@ impl Renderer {
         // Shader time restarts with each mode: a growing f32 loses precision after hours and motion stutters.
         let t = (now - self.mode_start) as f32;
         let (black, mut fade) = fades(now as f32, self.mode_start as f32, self.mode_delay, self.mode_secs);
-        let is_pipes = MODES[self.mode].0 == "Pipes";
+        let name = MODES[self.mode].0;
+        fade *= oled_gain(now as f32, self.blackout, name);
+        let is_pipes = name == "Pipes";
         if is_pipes {
             self.pipes.update(t);
             let n = self.pipes.pieces.len();
@@ -356,25 +376,18 @@ impl Renderer {
         let mut next = [0.0f32; 4];
         if MODES[self.mode].0 == "Macintosh" {
             self.update_text(true);
-            [rect, next] = macintosh::camera(t);
+            [rect, next] = macintosh::camera(t * (macintosh::LOOP_SECONDS / self.mode_secs).max(1.));
         } else if MODES[self.mode].0 == "Clock" {
             self.update_text(false);
             let (tw, th) = self.text_size;
             // slow Lissajous drift so no pixel stays lit
             rect = [(w - tw) / 2.0 + (t * 0.031).sin() * w * 0.3, (h - th) / 2.0 + (t * 0.047).sin() * h * 0.3, tw, th];
         }
-        let uniforms = [w, h, t, fade, rect[0], rect[1], rect[2], rect[3], next[0], next[1], next[2], next[3]];
+        let uniforms = [w, h, t, fade, rect[0], rect[1], rect[2], rect[3], next[0], next[1], next[2], next[3], self.dark_macintosh as u8 as f32, 0., 0., 0.];
         let bytes: Vec<u8> = uniforms.iter().flat_map(|f| f.to_ne_bytes()).collect();
         self.queue.write_buffer(&self.ubuf, 0, &bytes);
 
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return false;
-            }
-            _ => return false, // timeout / occluded: skip this frame
-        };
+        let Some(frame) = self.acquire() else { return false };
         let view = frame.texture.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
@@ -414,6 +427,45 @@ impl Renderer {
         self.queue.present(frame);
         black >= 1.0
     }
+
+    fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
+        match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                None
+            }
+            _ => None, // timeout / occluded: skip this frame
+        }
+    }
+
+    fn present_black(&mut self) -> bool {
+        let Some(frame) = self.acquire() else { return false };
+        let view = frame.texture.create_view(&Default::default());
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view, resolve_target: None, depth_slice: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        self.queue.submit([enc.finish()]);
+        self.queue.present(frame);
+        eprintln!("OLED: black frame presented, animation paused until input");
+        self.blanked = true;
+        true
+    }
+}
+
+/// Session time is independent of the mode timer. Reduce the signal gradually
+/// after the first five minutes and fade the last ten seconds to black.
+fn oled_gain(elapsed: f32, blackout: f32, mode: &str) -> f32 {
+    let initial = if mode == "Sandbox" { 0.67 } else { 0.9 };
+    let start = 300_f32.min(blackout * 0.5);
+    let progress = ((elapsed - start) / (blackout - start)).clamp(0., 1.);
+    let end = ((blackout - elapsed) / 10.).clamp(0., 1.);
+    initial * (1. - 0.65 * progress) * end
 }
 
 /// (backdrop opacity, animation opacity) at `t` seconds since start, for a mode that
@@ -441,7 +493,8 @@ fn make_depth(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
 
 /// Index of a mode by name, ignoring case.
 pub fn mode_index(name: &str) -> Option<usize> {
-    MODES.iter().position(|(n, _)| n.eq_ignore_ascii_case(name))
+    let compact = name.replace(' ', "");
+    MODES.iter().position(|(n, _)| n.eq_ignore_ascii_case(&compact))
 }
 
 /// Incremental Fisher-Yates shuffle. The prefix contains modes already shown.
@@ -520,6 +573,32 @@ mod tests {
         assert_eq!(fades(MODE_SECS, 0.0, FIRST_DELAY, MODE_SECS).1, 0.0);
         // next mode starts at MODE_SECS without the initial delay
         assert_eq!(fades(MODE_SECS + FADE_IN, MODE_SECS, 0.0, MODE_SECS).1, 1.0);
+    }
+
+    #[test]
+    fn new_modes_are_distinct_and_accept_display_names() {
+        let mut ids = ["Black Hole", "Jellyfish", "Fluid", "Neon City"].map(|name| mode_index(name).unwrap());
+        ids.sort_unstable();
+        assert!(ids.windows(2).all(|pair| pair[0] != pair[1]));
+        assert_eq!(mode_index("blackhole"), mode_index("Black Hole"));
+        assert_eq!(mode_index("neoncity"), mode_index("Neon City"));
+    }
+
+    #[test]
+    fn oled_dimming_spans_mode_changes_and_ends_at_black() {
+        let cfg = crate::config::Config::default();
+        let limit = cfg.black_after_minutes as f32 * 60.;
+        assert!(cfg.mode_minutes * 60. * MODES.len() as f32 <= limit);
+        for (name, _) in MODES {
+            let mut last = 1.;
+            for sec in 0..=limit as u32 {
+                let gain = oled_gain(sec as f32, limit, name);
+                assert!((0.0..=last).contains(&gain));
+                last = gain;
+            }
+            assert!(oled_gain(1800., limit, name) < oled_gain(300., limit, name));
+            assert_eq!(last, 0.);
+        }
     }
 
     #[test]
