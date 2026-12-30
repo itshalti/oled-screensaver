@@ -3,6 +3,7 @@
 //! compositor reports the user idle (ext-idle-notify); `install` registers that as a systemd user service.
 
 mod config;
+mod gamepad;
 mod macintosh;
 mod media;
 mod pipes;
@@ -285,13 +286,18 @@ fn daemon() -> Result<(), Box<dyn Error>> {
     eprintln!("starting after {} s idle (config: {})", cfg.timeout, path.display());
     let mut child: Option<std::process::Child> = None;
     let mut event = Idle(None);
-    let mut idle = false; // compositor says idle and the screensaver is not up yet
+    let mut idle = false;
+    let mut shown = false;
+    let mut pads = gamepad::Gamepads::default();
+    let mut next_scan = Instant::now();
+    let mut last_pad = None;
     let mut quiet: Option<Instant> = None; // since when no (non-ignored) player is playing
     let mut waiting_on: Option<String> = None;
     loop {
         queue.dispatch_pending(&mut event)?;
         queue.flush()?;
         let timeout = Duration::from_secs(cfg.timeout.into());
+        let just_idle = event.0 == Some(true);
         match event.0.take() {
             Some(true) => {
                 idle = true;
@@ -299,7 +305,7 @@ fn daemon() -> Result<(), Box<dyn Error>> {
                 quiet = Some(Instant::now().checked_sub(timeout).unwrap_or_else(Instant::now));
             }
             Some(false) => {
-                (idle, quiet, waiting_on) = (false, None, None);
+                (idle, shown, quiet, waiting_on) = (false, false, None, None);
                 if running_pid().is_some() {
                     eprintln!("compositor says active again: stopping screensaver");
                 }
@@ -307,7 +313,23 @@ fn daemon() -> Result<(), Box<dyn Error>> {
             }
             None => {}
         }
-        if idle && running_pid().is_none() {
+        let now = Instant::now();
+        let scan = now >= next_scan;
+        if scan {
+            pads.scan();
+            next_scan = now + Duration::from_secs(2);
+        }
+        // Wayland can stay idle throughout a game, even after the pad wakes the screen.
+        if pads.active() {
+            last_pad = Some(now);
+            if shown {
+                if let Some(c) = child.as_mut() {
+                    c.kill()?;
+                }
+                shown = false;
+            }
+        }
+        if idle && !shown && (scan || just_idle) && running_pid().is_none() {
             let player = media::playing(&cfg.ignore_players);
             if player != waiting_on {
                 match &player {
@@ -316,10 +338,10 @@ fn daemon() -> Result<(), Box<dyn Error>> {
                 }
                 waiting_on.clone_from(&player);
             }
-            if due(&mut quiet, player.is_some(), Instant::now(), timeout) {
+            if due(&mut quiet, player.is_some(), Instant::now(), timeout) && pad_quiet(last_pad, now, timeout) {
                 eprintln!("idle: starting screensaver");
                 child = Some(spawn_saver(true)?);
-                idle = false; // until the next idle period
+                shown = true;
             }
         }
         if child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
@@ -335,8 +357,13 @@ fn daemon() -> Result<(), Box<dyn Error>> {
             }
             cfg = new;
         }
-        wait(&mut queue, Duration::from_secs(2))?;
+        let delay = if pads.connected() { Duration::from_millis(100) } else { Duration::from_secs(2) };
+        wait(&mut queue, delay)?;
     }
+}
+
+fn pad_quiet(last_pad: Option<Instant>, now: Instant, timeout: Duration) -> bool {
+    last_pad.is_none_or(|last| now.duration_since(last) >= timeout)
 }
 
 /// Whether the screensaver should start now: nothing (not ignored) is playing and it has been
@@ -511,6 +538,15 @@ mod tests {
         assert!(!s.exit);
         s.pointer_at(1634.5, 1393.0, true); // small steps add up: a real slow move
         assert!(s.exit);
+    }
+
+    #[test]
+    fn gamepad_activity_before_wayland_idle_counts_for_the_full_timeout() {
+        let start = Instant::now();
+        let t = Duration::from_secs(600);
+        assert!(pad_quiet(None, start, t));
+        assert!(!pad_quiet(Some(start), start + Duration::from_secs(599), t));
+        assert!(pad_quiet(Some(start), start + t, t));
     }
 
     #[test]

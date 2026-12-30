@@ -1,6 +1,6 @@
 # ss-for-oled
 
-A Vulkan screensaver for Wayland with 12 modes. It starts after 10 minutes of inactivity, waits during video playback and closes on keyboard or mouse input.
+A Vulkan screensaver for Wayland with 12 modes. It starts after 10 minutes of inactivity, waits during video playback and closes on keyboard or mouse input. The idle service also detects gamepad activity through `/dev/input/js*`.
 
 Stable releases are on `main`. Preview upcoming updates on [`dev`](https://github.com/itshalti/oled-screensaver/tree/dev) by adding `--branch dev` to the `cargo install` command below.
 

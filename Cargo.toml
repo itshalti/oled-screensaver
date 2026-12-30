@@ -9,7 +9,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 fontdue = "0.9"
 pollster = "1"
 raw-window-handle = "0.6"
-rustix = { version = "1", features = ["event", "process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 wayland-backend = { version = "0.3", features = ["client_system"] }

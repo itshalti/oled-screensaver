@@ -13,6 +13,7 @@
 - `Cargo.toml` and `Cargo.lock` define the `oled-screensaver` Rust package and its `ss-for-oled` binary, and pin dependency versions.
 - `src/main.rs` handles commands, the Wayland window, input, idle detection and the systemd user service.
 - `src/config.rs` provides the configuration template and loads and validates `~/.config/ss-for-oled/config.toml`.
+- `src/gamepad.rs` monitors Linux joystick activity for the idle daemon.
 - `src/media.rs` checks media playback through MPRIS.
 - `src/render.rs` contains the wgpu renderer, the `MODES` list, mode switching and transitions.
 - `shaders/screensaver.wgsl` contains the shaders for all modes, including projection and shadows for Macintosh.
